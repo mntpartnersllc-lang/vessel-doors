@@ -207,7 +207,15 @@ function locate(quiet) {
 $('#locateBtn').onclick = () => locate(false);
 
 /* add-door flow: crosshair at map center, tap "Drop pin here" */
-$('#addBtn').onclick = () => { $('#crosshair').hidden = false; $('#dropBar').hidden = false; $('.fabs').hidden = true; if (meMarker && firstFix === false) map.panTo(meMarker.getLatLng()); };
+$('#addBtn').onclick = () => { $('#addChoice').hidden = false; $('.fabs').hidden = true; };
+$('#choiceCancel').onclick = () => { $('#addChoice').hidden = true; $('.fabs').hidden = false; };
+$('#choiceType').onclick = () => {
+  $('#addChoice').hidden = true; $('.fabs').hidden = false;
+  openDoor({ status: 'no_answer', address: '', lat: null, lng: null });
+  $('#fAddress').placeholder = 'Type the address'; $('#fMeta').textContent = "New door — it goes on the map when you save";
+  setTimeout(() => $('#fAddress').focus(), 50);
+};
+$('#choicePin').onclick = () => { $('#addChoice').hidden = true; $('#crosshair').hidden = false; $('#dropBar').hidden = false; $('.fabs').hidden = true; if (meMarker && firstFix === false) map.panTo(meMarker.getLatLng()); };
 const endDrop = () => { $('#crosshair').hidden = true; $('#dropBar').hidden = true; $('.fabs').hidden = false; };
 $('#dropCancel').onclick = endDrop;
 $('#dropHere').onclick = () => {
@@ -217,6 +225,14 @@ $('#dropHere').onclick = () => {
   openDoor({ lat: c.lat, lng: c.lng, status: 'no_answer', address: '' });
   reverseGeocode(c.lat, c.lng);
 };
+
+async function geocode(q) {
+  if (!/\b(tx|texas)\b/i.test(q)) q += ', TX';
+  const u = `https://nominatim.openstreetmap.org/search?format=jsonv2&limit=1&countrycodes=us&viewbox=-97.9,33.5,-96.2,32.3&q=${encodeURIComponent(q)}`;
+  const r = await fetch(u, { headers: { 'Accept-Language': 'en' } });
+  const j = await r.json();
+  return j && j[0] ? { lat: +j[0].lat, lng: +j[0].lon } : null;
+}
 
 async function reverseGeocode(lat, lng) {
   try {
@@ -264,6 +280,27 @@ $('#doorForm').addEventListener('submit', async e => {
   e.preventDefault(); if (!editing) return;
   const btn = $('#fSave'); btn.disabled = true;
   const fol = $('#fFollow').value;
+  if (!editing.id && editing.lat == null) {
+    const addr = $('#fAddress').value.trim();
+    if (!addr) { btn.disabled = false; toast('Type the address first'); $('#fAddress').focus(); return; }
+    let ll = null;
+    try { ll = await geocode(addr); } catch {}
+    if (!ll) {
+      const fb = meMarker ? meMarker.getLatLng() : map.getCenter();
+      ll = { lat: fb.lat, lng: fb.lng };
+      toast(meMarker ? "Couldn't find that address — pinned at your location" : "Couldn't find that address — pinned at map center", 4000);
+    }
+    editing.lat = ll.lat; editing.lng = ll.lng;
+    const near = doors.map(d => ({ d, m: meters(ll, { lat: d.lat, lng: d.lng }) })).filter(x => x.m < DUP_METERS).sort((a, b) => a.m - b.m)[0];
+    if (near) {
+      const ex = near.d;
+      editing = { ...ex };
+      if (!$('#fName').value.trim()) $('#fName').value = ex.homeowner || '';
+      if (!$('#fPhone').value.trim()) $('#fPhone').value = ex.phone || '';
+      if (!$('#fEmail').value.trim()) $('#fEmail').value = ex.email || '';
+      toast('That house was already logged — added to its history', 3500);
+    }
+  }
   const door = {
     ...(editing.id ? { id: editing.id } : { lat: editing.lat, lng: editing.lng }),
     address: $('#fAddress').value.trim() || null, status: editStatus,
@@ -274,7 +311,9 @@ $('#doorForm').addEventListener('submit', async e => {
   const isKnock = !editing.id || editStatus !== editing.status || note;
   try {
     await store.saveDoor(door, isKnock ? { status: editStatus, note: note || null } : null);
-    closeSheet(); toast(isKnock ? `Logged: ${ST[editStatus].label}` : 'Saved'); reload();
+    const at = [door.lat ?? editing.lat, door.lng ?? editing.lng];
+    closeSheet(); if (!$('#toast').hidden && /address|already/.test($('#toast').textContent)) {} else toast(isKnock ? `Logged: ${ST[editStatus].label}` : 'Saved');
+    await reload(); if (at[0] != null && !door.id) map.setView(at, Math.max(map.getZoom(), 17));
   } catch (err) { toast('Save failed: ' + (err.message || err), 4000); }
   finally { btn.disabled = false; }
 });

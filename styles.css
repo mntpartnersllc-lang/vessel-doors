@@ -61,6 +61,7 @@ label input,label textarea{margin-top:4px;color:var(--ink);font-weight:400}
 .crosshair::after{content:"";position:absolute;left:-4px;top:-4px;width:8px;height:8px;border-radius:50%;background:rgba(0,0,0,.35)}
 .drop-bar{position:absolute;z-index:520;left:12px;right:12px;bottom:18px;display:flex;gap:10px;background:#fff;padding:10px;border-radius:16px;box-shadow:0 4px 18px rgba(0,0,0,.25)}
 .drop-bar .btn{flex:1}
+.drop-bar.choice #choiceCancel{flex:0 0 48px;font-size:22px}
 .me-dot{width:16px;height:16px;border-radius:50%;background:#2a7ef5;border:3px solid #fff;box-shadow:0 0 0 2px rgba(42,126,245,.35)}
 
 /* list + stats */
