@@ -4,6 +4,7 @@
 'use strict';
 
 const CFG = window.VESSEL_CONFIG || {};
+const ARRIVED_BY_LINK = /access_token=|type=(invite|magiclink|recovery)/.test(location.hash);
 const STATUSES = [
   { k: 'no_answer',      label: 'No Answer',      color: '#8a94a6' },
   { k: 'not_interested', label: 'Not Interested', color: '#e5484d' },
@@ -63,6 +64,8 @@ function supaStore() {
   return {
     demo: false,
     async session() { const { data } = await sb.auth.getSession(); email = data.session?.user?.email || null; return !!email; },
+    async signIn(e, pw) { must(await sb.auth.signInWithPassword({ email: e.trim(), password: pw })); return this.session(); },
+    async setPassword(pw) { must(await sb.auth.updateUser({ password: pw })); },
     async sendLink(e) { must(await sb.auth.signInWithOtp({ email: e.trim(), options: { shouldCreateUser: false, emailRedirectTo: location.origin + location.pathname } })); },
     async signOut() { await sb.auth.signOut(); },
     async me() { const r = must(await sb.from('team_members').select('*').ilike('email', email).maybeSingle()); return r; },
@@ -121,11 +124,32 @@ function showLogin(msg) {
 
 $('#loginForm').addEventListener('submit', async e => {
   e.preventDefault();
-  const b = e.target.querySelector('button'); b.disabled = true; $('#loginMsg').textContent = '';
-  const msg = $('#loginMsg'); msg.classList.remove('ok');
-  try { await store.sendLink($('#loginEmail').value); msg.classList.add('ok'); msg.textContent = 'Check your email and tap the link.'; }
-  catch (err) { msg.textContent = /signups not allowed|not found/i.test(err.message || '') ? 'This email is not set up yet. Ask Tobin.' : (err.message || 'Could not send the link'); }
+  const msg = $('#loginMsg'); msg.classList.remove('ok'); msg.textContent = '';
+  if (!$('#loginPw').value) { msg.textContent = 'Enter your password, or tap "Email me a link".'; return; }
+  const b = e.target.querySelector('button[type=submit]'); b.disabled = true;
+  try { await store.signIn($('#loginEmail').value, $('#loginPw').value); await enter(); }
+  catch (err) { msg.textContent = /invalid login/i.test(err.message || '') ? 'Wrong email or password. No password yet? Use the email link.' : (err.message || 'Sign-in failed'); }
   finally { b.disabled = false; }
+});
+$('#linkBtn').addEventListener('click', async () => {
+  const msg = $('#loginMsg'); msg.classList.remove('ok'); msg.textContent = '';
+  const em = $('#loginEmail').value.trim(); if (!em) { msg.textContent = 'Enter your email first.'; return; }
+  const b = $('#linkBtn'); b.disabled = true;
+  try { await store.sendLink(em); msg.classList.add('ok'); msg.textContent = 'Check your email and tap the link on this phone.'; }
+  catch (err) {
+    const m = err.message || '';
+    msg.textContent = /rate limit/i.test(m) ? 'Too many emails sent this hour. Try again in up to an hour, or sign in with a password.'
+      : /signups not allowed|not found/i.test(m) ? 'This email is not set up yet. Ask Tobin.' : (m || 'Could not send the link');
+  } finally { b.disabled = false; }
+});
+const openPw = () => { $('#pwNew').value = ''; $('#pwMsg').textContent = ''; $('#pwDlg').hidden = false; };
+$('#setPwBtn').onclick = openPw;
+$('#pwSkip').onclick = () => $('#pwDlg').hidden = true;
+$('#pwForm').addEventListener('submit', async e => {
+  e.preventDefault(); const pw = $('#pwNew').value;
+  if (pw.length < 8) { $('#pwMsg').textContent = 'At least 8 characters.'; return; }
+  try { await store.setPassword(pw); $('#pwDlg').hidden = true; toast('Password saved. Use it to sign in on any phone.'); }
+  catch (err) { $('#pwMsg').textContent = err.message || 'Could not save password'; }
 });
 
 async function enter() {
@@ -133,7 +157,8 @@ async function enter() {
   if (!me) { await store.signOut?.(); return showLogin('This email is not on the team list. Ask Tobin to add you.'); }
   $('#login').hidden = true; $('#app').hidden = false;
   $('#meName').textContent = `Signed in as ${me.display_name}`;
-  $('#signOut').hidden = store.demo;
+  $('#signOut').hidden = store.demo; $('#setPwBtn').hidden = store.demo;
+  if (ARRIVED_BY_LINK && !store.demo) setTimeout(openPw, 600);
   try { team = await store.team(); } catch { team = [me]; }
   if (!map) initMap();
   await reload();

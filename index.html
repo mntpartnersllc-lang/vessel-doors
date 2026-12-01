@@ -22,8 +22,10 @@
     <div class="brand"><span class="drop"></span>Vessel Doors</div>
     <form id="loginForm" autocomplete="on">
       <label>Email<input id="loginEmail" type="email" autocomplete="username" required></label>
-      <button class="btn primary" type="submit">Email me a sign-in link</button>
-      <p class="fine-login">Open the link on this same phone. You'll stay signed in after that.</p>
+      <label>Password<input id="loginPw" type="password" autocomplete="current-password"></label>
+      <button class="btn primary" type="submit">Sign in</button>
+      <button id="linkBtn" class="btn" type="button">No password yet? Email me a link</button>
+      <p class="fine-login">Open an emailed link on this same phone. Once you're in, set a password under Scoreboard so you never need a link again.</p>
       <p id="loginMsg" class="msg" role="alert"></p>
     </form>
   </div>
@@ -93,7 +95,7 @@
       </table>
     </div>
     <p class="fine">Knocks = every logged visit. Appt % = (appts + sold) ÷ knocks.</p>
-    <div class="me-row"><span id="meName"></span><button id="signOut" class="btn" type="button">Sign out</button></div>
+    <div class="me-row"><span id="meName"></span><span class="me-btns"><button id="setPwBtn" class="btn" type="button">Set password</button><button id="signOut" class="btn" type="button">Sign out</button></span></div>
   </div>
 
   <nav class="tabs">
@@ -151,6 +153,15 @@
 </section>
 
 <!-- Confirm dialog -->
+<div id="pwDlg" class="dlg" hidden>
+  <form id="pwForm" class="dlg-box">
+    <p><strong>Set your password</strong><br><span class="fine-login">Use it to sign in on any phone without waiting for an email. At least 8 characters.</span></p>
+    <label>New password<input id="pwNew" type="password" autocomplete="new-password" minlength="8" required></label>
+    <p id="pwMsg" class="msg" role="alert"></p>
+    <div class="dlg-actions"><button id="pwSkip" class="btn" type="button">Later</button><button class="btn primary" type="submit">Save password</button></div>
+  </form>
+</div>
+
 <div id="dlg" class="dlg" hidden>
   <div class="dlg-box">
     <p id="dlgText"></p>

@@ -121,3 +121,7 @@ tr:last-child td{border-bottom:0}
 .toast{position:fixed;z-index:1300;left:50%;transform:translateX(-50%);bottom:calc(var(--tabs) + 24px + var(--safe-b));background:var(--navy);color:#fff;padding:10px 16px;border-radius:12px;font-size:14px;max-width:90vw;text-align:center}
 .leaflet-control-attribution{font-size:10px}
 @media(min-width:900px){.sheet{border-radius:20px;bottom:20px}}
+
+.me-btns{display:flex;gap:8px}
+#pwForm{display:grid;gap:12px}
+#pwForm p{margin:0}
