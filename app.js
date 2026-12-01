@@ -85,6 +85,12 @@ function supaStore() {
       return row;
     },
     async deleteDoor(id) { must(await sb.from('doors').delete().eq('id', id)); },
+    async water() {
+      const { data, error } = await sb.functions.invoke('water', { body: {} });
+      if (error) throw new Error('Could not load water reports');
+      if (data?.error) throw new Error(data.error);
+      return data;
+    },
     async wave(action, body = {}) {
       const { data, error } = await sb.functions.invoke('wave', { body: { action, ...body } });
       if (error) {
@@ -173,6 +179,7 @@ async function enter() {
   if (ARRIVED_BY_LINK && !store.demo) setTimeout(openPw, 600);
   try { team = await store.team(); } catch { team = [me]; }
   if (!map) initMap();
+  if (store.water) { setWaterChip(null, 'Water report'); loadWater().catch(() => {}); }
   await reload();
   let t; store.subscribe(() => { clearTimeout(t); t = setTimeout(reload, 400); });
   document.addEventListener('visibilitychange', () => { if (!document.hidden) reload(); });
@@ -236,6 +243,7 @@ function locate(quiet) {
     } else { meMarker.setLatLng(ll); meCircle.setLatLng(ll).setRadius(p.coords.accuracy); }
     $('#locateBtn').classList.add('live');
     if (firstFix) { firstFix = false; map.setView(ll, 18); }
+    if (store.water) cityForLocation(ll[0], ll[1]);
   }, err => {
     watchId !== null && navigator.geolocation.clearWatch(watchId); watchId = null;
     if (!quiet) toast(err.code === 1 ? 'Location is blocked — allow it in your phone settings for this site' : 'Could not get your location');
@@ -311,7 +319,7 @@ async function openDoor(d) {
     } catch { $('#fHistory').innerHTML = '<li class="h1">Could not load history.</li>'; }
   }
 }
-const closeSheet = () => { $('#invSheet').hidden = true; $('#sheet').hidden = true; $('#filterSheet').hidden = true; $('#sheetBack').hidden = true; editing = null; };
+const closeSheet = () => { $('#waterSheet').hidden = true; $('#invSheet').hidden = true; $('#sheet').hidden = true; $('#filterSheet').hidden = true; $('#sheetBack').hidden = true; editing = null; };
 $('#sheetClose').onclick = closeSheet; $('#sheetBack').onclick = closeSheet;
 
 $('#doorForm').addEventListener('submit', e => { e.preventDefault(); saveCurrentDoor(false); });
@@ -449,6 +457,127 @@ $('#invForm').addEventListener('submit', async e => {
     msg.textContent = err.message;
     await reload(); const nd = doors.find(x => x.id === editing?.id); if (nd && nd.wave_invoice_id) { editing = { ...editing, ...pickInv(nd) }; renderInvBox(); }
   } finally { btn.disabled = false; btn.textContent = 'Create & email invoice'; }
+});
+
+
+/* ---------------- City water reports (live from vesselfiltration.com) ---------------- */
+const SITE = 'https://vesselfiltration.com/';
+let CITIES = null, waterCity = null, lastGeoCityAt = 0, lastGeoCityLL = null, waterLoading = null;
+const txt = s => { try { return new DOMParser().parseFromString(String(s ?? ''), 'text/html').body.textContent || ''; } catch { return String(s ?? ''); } };
+const normC = s => (s || '').toLowerCase().replace(/[^a-z0-9 ]/g, '').trim();
+const cityUrl = c => SITE + (c.slug || c.n.toLowerCase().replace(/[^a-z0-9]+/g, '-')) + '-tx-water-quality.html';
+async function loadWater() {
+  if (CITIES) return CITIES;
+  if (!store.water) return null;
+  waterLoading = waterLoading || store.water().then(d => { CITIES = d.cities || []; return CITIES; }).catch(e => { waterLoading = null; throw e; });
+  return waterLoading;
+}
+function findCity(name) {
+  if (!CITIES || !name) return null;
+  const q = normC(name);
+  return CITIES.find(c => normC(c.n) === q) || CITIES.find(c => normC(c.n) === q.replace(/^city of /, '')) || null;
+}
+function searchCities(q) {
+  q = normC(q); if (!q || !CITIES) return [];
+  const sc = c => { const n = normC(c.n), su = normC(c.sup), kw = normC(c.kw), co = normC(c.co);
+    if (n === q) return 0; if (n.startsWith(q)) return 1; if (n.split(' ').slice(1).some(w => w.startsWith(q))) return 2; if (n.includes(q)) return 3;
+    if (co.startsWith(q) || su.startsWith(q)) return 4; if (co.includes(q) || su.includes(q) || kw.includes(q)) return 5; return 99; };
+  return CITIES.map(c => [sc(c), c]).filter(x => x[0] < 99).sort((a, b) => a[0] - b[0] || a[1].n.length - b[1].n.length).slice(0, 8).map(x => x[1]);
+}
+function setWaterChip(c, note) {
+  const chip = $('#waterChip'); chip.hidden = false;
+  const dot = chip.querySelector('.dot'); dot.className = 'dot' + (c ? ' st-' + c.st : '');
+  chip.querySelector('span').textContent = c ? `${c.n} water · ${txt(c.big)}` : (note || 'Water report');
+}
+// Find the city for a GPS point (OpenStreetMap), at most once a minute and only after moving ~600 m.
+async function cityForLocation(lat, lng, force) {
+  const here = { lat, lng };
+  if (!force && lastGeoCityLL && meters(here, lastGeoCityLL) < 600) return waterCity;
+  if (!force && Date.now() - lastGeoCityAt < 60000) return waterCity;
+  lastGeoCityAt = Date.now(); lastGeoCityLL = here;
+  try {
+    await loadWater();
+    const r = await fetch(`https://nominatim.openstreetmap.org/reverse?format=jsonv2&zoom=14&addressdetails=1&lat=${lat}&lon=${lng}`, { headers: { 'Accept-Language': 'en' } });
+    const a = (await r.json()).address || {};
+    const names = [a.city, a.town, a.village, a.hamlet, a.municipality, a.suburb].filter(Boolean);
+    let hit = null; for (const n of names) { hit = findCity(n); if (hit) break; }
+    if (hit) { waterCity = hit; setWaterChip(hit); }
+    else setWaterChip(null, names[0] ? `${names[0]}: no report — tap to pick` : 'Pick a city');
+    return hit;
+  } catch { return waterCity; }
+}
+function talkPoints(c) {
+  const m = c.g ? c.g.m : '';
+  const isPF = /PFOA|PFAS/.test(m) || /over the limit/i.test(c.big);
+  const isDBP = /byproduct|TTHM/.test(m);
+  const isLead = /Lead/.test(m) || !!c.lead;
+  const well = (c.sup || '').includes('Private well');
+  if (c.pfs) return { h: 'Short-chain PFAS ("forever chemicals") — they don’t break down in the environment.', z: '0', zt: 'enforceable federal limits for most short-chain PFAS. No limit doesn’t mean no effect.', cite: 'U.S. EPA, PFAS NPDWR, 2024' };
+  if (c.rad) return { h: 'Radium is naturally radioactive; long-term exposure above the limit is associated with increased cancer risk, particularly bone cancer.', z: '0', zt: 'is the EPA’s health goal for radium. The enforceable limit is 5 pCi/L.', cite: 'U.S. EPA, Radionuclides Rule' };
+  if (well) return { h: 'Wells are where bacteria, E. coli and nitrate actually show up — nitrate is dangerous to infants.', z: '10', zt: 'mg/L is the federal nitrate limit. Nobody is testing a private well but the owner.', cite: 'U.S. EPA, NPDWR' };
+  if (isPF) return { h: 'PFOA is classified carcinogenic to humans — the same top evidence category as asbestos and benzene.', z: '0', zt: 'is the EPA’s health-based goal for PFOA and PFOS. The enforceable limit is 4 ppt.', cite: 'IARC/WHO 2023; National Academies 2022' };
+  if (isDBP) return { h: 'Long-term exposure to chlorine byproducts above the limit is associated with increased bladder cancer risk. They vaporize in a hot shower — you breathe them.', z: '0', zt: 'is the EPA’s health goal for several of these. The enforceable limit is 80 ppb.', cite: 'U.S. EPA, Stage 1 & 2 DBP Rules' };
+  if (isLead) return { h: 'No safe blood lead level in children has ever been identified. Lead comes from the home’s own pipes and solder.', z: '0', zt: 'is the EPA’s health goal for lead. The 15 ppb action level is a utility trigger, not a safety threshold.', cite: 'CDC; U.S. EPA' };
+  return { h: 'Hard water is building scale in the water heater, pipes and fixtures right now.', z: '$', zt: 'Every month the scale gets thicker. A softener stops it at the source.', cite: '' };
+}
+function leadWith(c) {
+  const m = c.g ? c.g.m : '';
+  const isPF = /PFOA|PFAS/.test(m) || /over the limit/i.test(c.big), isDBP = /byproduct|TTHM/.test(m), isLead = /Lead/.test(m) || !!c.lead;
+  const well = (c.sup || '').includes('Private well'), hard = c.hd || 0;
+  const pool = []; let s = 0; const add = (r, n, why) => pool.push({ r, s: s++, n, why });
+  if (well) { add(1, 'Whole Home Filtration', 'sediment, iron, manganese first'); add(2, 'UV Disinfection', 'bacteria and E. coli'); add(2, 'Tankless RO', 'nitrate at the drinking tap'); if (hard >= 7) add(3, 'Water Softener', `${hard} gpg hardness`); }
+  else {
+    add((isPF || isDBP) ? 1 : 3, 'Whole Home Filtration', isPF ? 'PFAS at the main, every tap and shower' : isDBP ? 'chlorine byproducts at every tap and shower' : 'chlorine/chloramine at the main');
+    if (hard >= 7) add((!c.g && hard >= 7) ? 1 : (hard >= 10 ? 2 : 4), 'Water Softener', `about ${hard} grains hard`);
+    add(isLead ? 1 : 5, 'Tankless RO', isLead ? 'city had a home over the lead action level' : 'lead from the home’s own pipes + taste');
+  }
+  return pool.sort((a, b) => a.r - b.r || a.s - b.s);
+}
+function renderWaterCard(c) {
+  const box = $('#waterCard');
+  if (!c) { box.innerHTML = '<p class="meta">Pick a city above, or tap Use my location.</p>'; return; }
+  const g = c.g, over = g && g.v > g.l, limitPct = 55, pct = g ? Math.min(100, g.v / g.l * limitPct) : 0;
+  const tp = talkPoints(c), lw = leadWith(c);
+  box.innerHTML = `<div class="wcard">
+    <span class="wbadge${c.ver ? '' : ' no'}">${esc(txt(c.badge || (c.ver ? 'From this city’s own report' : 'Supplier’s profile — city report not read')))}</span>
+    <div><div class="wname">${esc(c.n)} · ${esc(c.co)} County</div><div class="wsup">Water from ${esc(txt(c.sup))}</div></div>
+    <div class="wbig ${esc(c.st)}">${esc(txt(c.big))}</div>
+    <div class="wlab">${esc(txt(c.lab))}</div>
+    <div class="wline">${esc(txt(c.line))}</div>
+    ${g ? `<div class="wgauge"><div class="wg-h"><b>${esc(txt(g.m))}</b><span>${esc(g.v)} ${esc(g.u)} vs limit ${esc(g.l)}</span></div>
+      <div class="wg-bar"><div class="wg-safe" style="width:${limitPct}%"></div><div class="wg-fill${over ? '' : ' under'}" style="width:${pct}%"></div><div class="wg-limit" style="left:${limitPct}%"></div></div>
+      <div class="wg-foot">${over ? `${Math.round((g.v / g.l - 1) * 100)}% over the federal limit.` : 'Inside the federal limit.'}</div></div>` : ''}
+    ${c.hd ? `<div class="whard"><b>Hardness: about ${esc(c.hd)} grains per gallon</b><div class="wh-bar"><div class="wh-pin" style="left:${Math.min(100, c.hd / 20 * 100)}%"></div></div><div class="wh-lbl"><span>0 soft</span><span>7 hard</span><span>10+ very hard</span><span>20</span></div></div>` : ''}
+    <div class="wtalk"><h4>What to tell them</h4><div>${esc(tp.h)}</div><div class="wzero"><b class="z">${esc(tp.z)}</b><span>${esc(tp.zt)}</span></div>${tp.cite ? `<div class="wsrc">${esc(tp.cite)}</div>` : ''}</div>
+    <div class="wlead"><h4>Lead with</h4><ol>${lw.map(x => `<li><b>${esc(x.n)}</b> — ${esc(x.why)}</li>`).join('')}</ol></div>
+    <div class="wsrc">Source: ${esc(txt(c.src))}</div>
+    <div class="wacts"><a class="btn primary" href="${esc(cityUrl(c))}" target="_blank" rel="noopener">Show customer the full page</a></div>
+  </div>`;
+}
+async function openWater() {
+  $('#waterSheet').hidden = false; $('#sheetBack').hidden = false;
+  $('#waterQ').value = ''; $('#waterList').hidden = true;
+  if (!CITIES) { $('#waterCard').innerHTML = '<p class="meta">Loading water reports…</p>'; try { await loadWater(); } catch (e) { $('#waterCard').innerHTML = `<p class="msg">${esc(e.message)}</p>`; return; } }
+  if (!waterCity && meMarker) { const ll = meMarker.getLatLng(); await cityForLocation(ll.lat, ll.lng, true); }
+  renderWaterCard(waterCity);
+}
+$('#waterChip').onclick = openWater;
+$('#waterClose').onclick = closeSheet;
+$('#waterHere').onclick = async () => {
+  if (!meMarker) { locate(false); toast('Getting your location…'); return; }
+  const ll = meMarker.getLatLng(); const c = await cityForLocation(ll.lat, ll.lng, true);
+  if (!c) toast('No report for this exact spot — search the city'); renderWaterCard(c || waterCity);
+};
+$('#waterQ').addEventListener('input', () => {
+  const res = searchCities($('#waterQ').value), ul = $('#waterList');
+  if (!$('#waterQ').value.trim()) { ul.hidden = true; return; }
+  ul.innerHTML = res.length ? res.map((c, i) => `<li data-i="${i}"><i class="dot st-${esc(c.st)}"></i>${esc(c.n)}<small>${esc(c.co)} · ${esc(txt(c.sup))}</small></li>`).join('') : '<li>No match</li>';
+  ul.hidden = false; ul._res = res;
+});
+$('#waterList').addEventListener('click', e => {
+  const li = e.target.closest('li[data-i]'); if (!li) return;
+  const c = $('#waterList')._res[+li.dataset.i]; waterCity = c; setWaterChip(c);
+  $('#waterList').hidden = true; $('#waterQ').value = ''; renderWaterCard(c);
 });
 
 /* ---------------- filters ---------------- */

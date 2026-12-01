@@ -43,6 +43,7 @@
       <div id="legend" class="legend"></div>
       <button id="layerBtn" class="chip-btn" type="button" hidden>Satellite</button>
     </div>
+    <button id="waterChip" class="water-chip" type="button" hidden><i class="dot"></i><span>Water report</span></button>
     <div id="crosshair" class="crosshair" hidden><span></span></div>
     <div id="addChoice" class="drop-bar choice" hidden>
       <button id="choicePin" class="btn primary" type="button">Drop a pin</button>
@@ -136,6 +137,18 @@
     <h3 class="hist-h">History</h3>
     <ul id="fHistory" class="history"></ul>
   </form>
+</section>
+
+<!-- Water report sheet -->
+<section id="waterSheet" class="sheet" hidden role="dialog" aria-modal="true">
+  <div class="grab"></div>
+  <div class="sheet-head"><strong>City water report</strong><button id="waterClose" class="x" type="button" aria-label="Close">×</button></div>
+  <div class="wsearch">
+    <input id="waterQ" type="search" placeholder="Search a city" autocomplete="off">
+    <button id="waterHere" class="btn" type="button">Use my location</button>
+  </div>
+  <ul id="waterList" class="wlist" hidden></ul>
+  <div id="waterCard"></div>
 </section>
 
 <!-- Invoice sheet -->
