@@ -25,6 +25,8 @@ label input,label textarea{margin-top:4px;color:var(--ink);font-weight:400}
 .login-card form{display:grid;gap:14px}
 .brand{display:flex;align-items:center;gap:10px;font-weight:800;font-size:24px;color:var(--navy);margin-bottom:18px}
 .drop{width:22px;height:22px;background:var(--water);border-radius:50% 50% 50% 0;transform:rotate(-45deg)}
+.fine-login{margin:0;font-size:13px;color:var(--muted)}
+.msg.ok{color:#1d7a46}
 .msg{margin:0;color:var(--danger);font-size:14px;min-height:1em}
 
 /* app shell */

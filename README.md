@@ -23,7 +23,7 @@ A "knock" is counted each time someone saves a door that is new, changes its sta
 2. Wait about 2 minutes for it to finish building.
 3. Open **SQL Editor**, then **New query**.
 4. Open `schema.sql` from this folder. **Edit the 4 team rows near the top** with each guy's real email and name, and set `is_admin` to true for you. Paste the whole file and click **Run**. It should say "Success".
-5. Go to **Authentication → Users → Add user → Create new user**. Add each of the 4 emails with a password, and check **Auto Confirm User**.
+5. Go to **Authentication → Users → Add user → Create new user**. Invite each of the 4 emails (**Send invitation**). Nobody has a password: sign-in is by an emailed link.
 6. Go to **Authentication → Sign In / Providers**. Turn **off** "Allow new users to sign up", so strangers can't create accounts.
 7. Go to **Project Settings → API** and copy the **Project URL** and the **anon public** key.
 

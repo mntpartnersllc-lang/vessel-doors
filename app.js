@@ -63,7 +63,7 @@ function supaStore() {
   return {
     demo: false,
     async session() { const { data } = await sb.auth.getSession(); email = data.session?.user?.email || null; return !!email; },
-    async signIn(e, pw) { must(await sb.auth.signInWithPassword({ email: e.trim(), password: pw })); return this.session(); },
+    async sendLink(e) { must(await sb.auth.signInWithOtp({ email: e.trim(), options: { shouldCreateUser: false, emailRedirectTo: location.origin + location.pathname } })); },
     async signOut() { await sb.auth.signOut(); },
     async me() { const r = must(await sb.from('team_members').select('*').ilike('email', email).maybeSingle()); return r; },
     async team() { return must(await sb.from('team_members').select('*')); },
@@ -122,8 +122,9 @@ function showLogin(msg) {
 $('#loginForm').addEventListener('submit', async e => {
   e.preventDefault();
   const b = e.target.querySelector('button'); b.disabled = true; $('#loginMsg').textContent = '';
-  try { await store.signIn($('#loginEmail').value, $('#loginPw').value); await enter(); }
-  catch (err) { $('#loginMsg').textContent = err.message || 'Sign-in failed'; }
+  const msg = $('#loginMsg'); msg.classList.remove('ok');
+  try { await store.sendLink($('#loginEmail').value); msg.classList.add('ok'); msg.textContent = 'Check your email and tap the link.'; }
+  catch (err) { msg.textContent = /signups not allowed|not found/i.test(err.message || '') ? 'This email is not set up yet. Ask Tobin.' : (err.message || 'Could not send the link'); }
   finally { b.disabled = false; }
 });
 
