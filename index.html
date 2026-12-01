@@ -1,0 +1,163 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0b2a3c">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Vessel Doors">
+<title>Vessel Doors</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icon-192.png">
+<link rel="icon" href="icon-192.png">
+<link rel="stylesheet" href="vendor/leaflet.css">
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+
+<!-- Sign in -->
+<section id="login" class="screen" hidden>
+  <div class="login-card">
+    <div class="brand"><span class="drop"></span>Vessel Doors</div>
+    <form id="loginForm" autocomplete="on">
+      <label>Email<input id="loginEmail" type="email" autocomplete="username" required></label>
+      <label>Password<input id="loginPw" type="password" autocomplete="current-password" required></label>
+      <button class="btn primary" type="submit">Sign in</button>
+      <p id="loginMsg" class="msg" role="alert"></p>
+    </form>
+  </div>
+</section>
+
+<!-- App -->
+<section id="app" class="screen" hidden>
+  <div id="demoBar" class="demo-bar" hidden>Demo mode — doors save on this phone only.</div>
+
+  <!-- MAP VIEW -->
+  <div id="view-map" class="view">
+    <div id="map"></div>
+    <div class="map-top">
+      <button id="filterBtn" class="chip-btn" type="button">Filter<span id="filterCount"></span></button>
+      <div id="legend" class="legend"></div>
+      <button id="layerBtn" class="chip-btn" type="button" hidden>Satellite</button>
+    </div>
+    <div id="crosshair" class="crosshair" hidden><span></span></div>
+    <div id="dropBar" class="drop-bar" hidden>
+      <button id="dropCancel" class="btn" type="button">Cancel</button>
+      <button id="dropHere" class="btn primary" type="button">Drop pin here</button>
+    </div>
+    <div class="fabs">
+      <button id="locateBtn" class="fab small" type="button" aria-label="Go to my location">
+        <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3" stroke-width="2"/></svg>
+      </button>
+      <button id="addBtn" class="fab" type="button" aria-label="Log a door">
+        <svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14" stroke-width="2.6"/></svg>
+      </button>
+    </div>
+  </div>
+
+  <!-- LIST VIEW -->
+  <div id="view-list" class="view" hidden>
+    <header class="vhead">
+      <h1>Doors</h1>
+      <input id="search" type="search" placeholder="Search address, name, phone">
+      <div class="seg" id="listSeg">
+        <button data-k="follow" class="on" type="button">Follow-ups</button>
+        <button data-k="recent" type="button">Recent</button>
+        <button data-k="mine" type="button">Mine</button>
+      </div>
+    </header>
+    <ul id="doorList" class="door-list"></ul>
+  </div>
+
+  <!-- STATS VIEW -->
+  <div id="view-stats" class="view" hidden>
+    <header class="vhead">
+      <h1>Scoreboard</h1>
+      <div class="seg" id="statSeg">
+        <button data-k="today" class="on" type="button">Today</button>
+        <button data-k="week" type="button">7 days</button>
+        <button data-k="month" type="button">30 days</button>
+      </div>
+    </header>
+    <div id="statTotals" class="totals"></div>
+    <div class="table-wrap">
+      <table id="board">
+        <thead><tr><th>Rep</th><th>Knocks</th><th>Callbacks</th><th>Appts</th><th>Sold</th><th>Appt %</th></tr></thead>
+        <tbody></tbody>
+      </table>
+    </div>
+    <p class="fine">Knocks = every logged visit. Appt % = (appts + sold) ÷ knocks.</p>
+    <div class="me-row"><span id="meName"></span><button id="signOut" class="btn" type="button">Sign out</button></div>
+  </div>
+
+  <nav class="tabs">
+    <button data-v="map" class="on" type="button">Map</button>
+    <button data-v="list" type="button">Doors<span id="dueBadge" class="badge" hidden></span></button>
+    <button data-v="stats" type="button">Scoreboard</button>
+  </nav>
+</section>
+
+<!-- Door sheet -->
+<div id="sheetBack" class="sheet-back" hidden></div>
+<section id="sheet" class="sheet" hidden aria-modal="true" role="dialog">
+  <div class="grab"></div>
+  <form id="doorForm">
+    <div class="sheet-head">
+      <input id="fAddress" class="addr" placeholder="Address" autocomplete="off">
+      <button id="sheetClose" class="x" type="button" aria-label="Close">×</button>
+    </div>
+    <p id="fMeta" class="meta"></p>
+    <div id="fStatus" class="status-grid"></div>
+    <div class="row2">
+      <label>Homeowner<input id="fName" autocomplete="off"></label>
+      <label>Phone<input id="fPhone" type="tel" autocomplete="off"></label>
+    </div>
+    <div class="row2">
+      <label>Email<input id="fEmail" type="email" autocomplete="off"></label>
+      <label>Follow-up<input id="fFollow" type="datetime-local"></label>
+    </div>
+    <label>Note for this visit<textarea id="fNote" rows="3" placeholder="What happened at the door"></textarea></label>
+    <div class="sheet-actions">
+      <button id="fDelete" class="btn danger" type="button" hidden>Delete</button>
+      <a id="fCall" class="btn" hidden>Call</a>
+      <button class="btn primary grow" type="submit" id="fSave">Save</button>
+    </div>
+    <h3 class="hist-h">History</h3>
+    <ul id="fHistory" class="history"></ul>
+  </form>
+</section>
+
+<!-- Filter sheet -->
+<section id="filterSheet" class="sheet" hidden role="dialog">
+  <div class="grab"></div>
+  <div class="sheet-head"><strong>Show on map</strong><button id="filterClose" class="x" type="button" aria-label="Close">×</button></div>
+  <div id="filterStatuses" class="status-grid"></div>
+  <div class="seg" id="filterWho">
+    <button data-k="all" class="on" type="button">Everyone</button>
+    <button data-k="mine" type="button">Only mine</button>
+  </div>
+  <div class="seg" id="filterWhen">
+    <button data-k="all" class="on" type="button">Any time</button>
+    <button data-k="30" type="button">30 days</button>
+    <button data-k="7" type="button">7 days</button>
+    <button data-k="1" type="button">Today</button>
+  </div>
+</section>
+
+<!-- Confirm dialog -->
+<div id="dlg" class="dlg" hidden>
+  <div class="dlg-box">
+    <p id="dlgText"></p>
+    <div class="dlg-actions"><button id="dlgNo" class="btn" type="button">Cancel</button><button id="dlgYes" class="btn danger" type="button">Delete</button></div>
+  </div>
+</div>
+
+<div id="toast" class="toast" hidden></div>
+
+<script src="config.js"></script>
+<script src="vendor/leaflet.js"></script>
+<script src="vendor/supabase.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
