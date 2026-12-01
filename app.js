@@ -85,6 +85,16 @@ function supaStore() {
       return row;
     },
     async deleteDoor(id) { must(await sb.from('doors').delete().eq('id', id)); },
+    async wave(action, body = {}) {
+      const { data, error } = await sb.functions.invoke('wave', { body: { action, ...body } });
+      if (error) {
+        let msg = error.message;
+        try { const j = await error.context.json(); if (j?.error) msg = j.error; } catch {}
+        throw new Error(msg);
+      }
+      if (data?.error) throw new Error(data.error);
+      return data;
+    },
     subscribe(f) {
       sb.channel('vessel-doors')
         .on('postgres_changes', { event: '*', schema: 'public', table: 'doors' }, f)
@@ -109,6 +119,8 @@ const fmtDay = iso => iso ? new Date(iso).toLocaleDateString([], { month: 'short
 const meters = (a, b) => { const R = 6371000, r = Math.PI / 180, dLa = (b.lat - a.lat) * r, dLo = (b.lng - a.lng) * r; const x = Math.sin(dLa / 2) ** 2 + Math.cos(a.lat * r) * Math.cos(b.lat * r) * Math.sin(dLo / 2) ** 2; return 2 * R * Math.asin(Math.sqrt(x)); };
 const startOfDay = () => { const d = new Date(); d.setHours(0, 0, 0, 0); return d; };
 const isMine = d => (d.created_by || '').toLowerCase() === (me?.email || '').toLowerCase() || (d.updated_by || '').toLowerCase() === (me?.email || '').toLowerCase();
+const usd = n => n == null || isNaN(n) ? '—' : '$' + Number(n).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const INV_LABEL = { DRAFT: 'Draft', SAVED: 'Not sent', SENT: 'Sent', VIEWED: 'Viewed', UNPAID: 'Unpaid', PARTIAL: 'Partly paid', PAID: 'Paid', OVERPAID: 'Paid', OVERDUE: 'Overdue' };
 const toLocalInput = iso => { if (!iso) return ''; const d = new Date(iso); const p = n => String(n).padStart(2, '0'); return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}`; };
 
 /* ---------------- boot ---------------- */
@@ -287,8 +299,9 @@ async function openDoor(d) {
   $('#fMeta').textContent = d.id ? `Logged by ${nameOf(d.created_by)} · ${fmtDay(d.created_at)} · last update ${fmt(d.updated_at)}${d.updated_by ? ' by ' + nameOf(d.updated_by) : ''}` : 'New door';
   $('#fDelete').hidden = !(d.id && me?.is_admin);
   const call = $('#fCall'); call.hidden = !d.phone; if (d.phone) call.href = 'tel:' + d.phone.replace(/[^\d+]/g, '');
-  statusBtns($('#fStatus'), k => k === editStatus, k => editStatus = k);
+  statusBtns($('#fStatus'), k => k === editStatus, k => { editStatus = k; renderInvBox(); });
   $('#fHistory').innerHTML = d.id ? '<li class="h1">Loading…</li>' : '<li class="h1">No visits yet.</li>';
+  renderInvBox();
   $('#sheet').hidden = false; $('#sheetBack').hidden = false;
   if (d.id) {
     try {
@@ -298,16 +311,18 @@ async function openDoor(d) {
     } catch { $('#fHistory').innerHTML = '<li class="h1">Could not load history.</li>'; }
   }
 }
-const closeSheet = () => { $('#sheet').hidden = true; $('#filterSheet').hidden = true; $('#sheetBack').hidden = true; editing = null; };
+const closeSheet = () => { $('#invSheet').hidden = true; $('#sheet').hidden = true; $('#filterSheet').hidden = true; $('#sheetBack').hidden = true; editing = null; };
 $('#sheetClose').onclick = closeSheet; $('#sheetBack').onclick = closeSheet;
 
-$('#doorForm').addEventListener('submit', async e => {
-  e.preventDefault(); if (!editing) return;
+$('#doorForm').addEventListener('submit', e => { e.preventDefault(); saveCurrentDoor(false); });
+
+async function saveCurrentDoor(keepOpen) {
+  if (!editing) return false;
   const btn = $('#fSave'); btn.disabled = true;
   const fol = $('#fFollow').value;
   if (!editing.id && editing.lat == null) {
     const addr = $('#fAddress').value.trim();
-    if (!addr) { btn.disabled = false; toast('Type the address first'); $('#fAddress').focus(); return; }
+    if (!addr) { btn.disabled = false; toast('Type the address first'); $('#fAddress').focus(); return false; }
     let ll = null;
     try { ll = await geocode(addr); } catch {}
     if (!ll) {
@@ -335,13 +350,18 @@ $('#doorForm').addEventListener('submit', async e => {
   const note = $('#fNote').value.trim();
   const isKnock = !editing.id || editStatus !== editing.status || note;
   try {
-    await store.saveDoor(door, isKnock ? { status: editStatus, note: note || null } : null);
+    const row = await store.saveDoor(door, isKnock ? { status: editStatus, note: note || null } : null);
+    if (keepOpen) {
+      editing = { ...editing, ...row }; $('#fNote').value = '';
+      await reload(); return true;
+    }
     const at = [door.lat ?? editing.lat, door.lng ?? editing.lng];
     closeSheet(); if (!$('#toast').hidden && /address|already/.test($('#toast').textContent)) {} else toast(isKnock ? `Logged: ${ST[editStatus].label}` : 'Saved');
     await reload(); if (at[0] != null && !door.id) map.setView(at, Math.max(map.getZoom(), 17));
-  } catch (err) { toast('Save failed: ' + (err.message || err), 4000); }
+    return true;
+  } catch (err) { toast('Save failed: ' + (err.message || err), 4000); return false; }
   finally { btn.disabled = false; }
-});
+}
 
 $('#fDelete').onclick = () => {
   if (!editing?.id) return;
@@ -353,6 +373,83 @@ $('#dlgYes').onclick = async () => {
   $('#dlg').hidden = true; const id = editing?.id; if (!id) return;
   try { await store.deleteDoor(id); closeSheet(); toast('Door deleted'); reload(); } catch (err) { toast('Delete failed: ' + (err.message || err)); }
 };
+
+
+/* ---------------- Wave invoices ---------------- */
+function renderInvBox() {
+  const box = $('#invBox'); const d = editing;
+  if (!d || !d.id || store.demo || !store.wave) { box.hidden = true; return; }
+  if (d.wave_invoice_id) {
+    const st = d.invoice_status || 'SENT';
+    box.innerHTML = `<div class="inv-row"><strong class="grow">Invoice #${esc(d.invoice_number)}</strong><span class="pill ${esc(st)}">${esc(INV_LABEL[st] || st)}</span></div>
+      <div class="inv-row"><span class="grow">Total ${esc(usd(d.invoice_total))}${d.invoice_due > 0 ? ' · Due ' + esc(usd(d.invoice_due)) : ''}</span></div>
+      <div class="inv-row">${/^https:\/\//.test(d.invoice_url || '') ? `<a class="btn grow" href="${esc(d.invoice_url)}" target="_blank" rel="noopener">View invoice</a>` : ''}<button id="invRefresh" class="btn grow" type="button">Check payment</button></div>
+      <div class="meta">Sent ${esc(fmt(d.invoiced_at))}${d.invoiced_by ? ' by ' + esc(nameOf(d.invoiced_by)) : ''}</div>`;
+    box.hidden = false;
+    $('#invRefresh').onclick = async () => {
+      const b = $('#invRefresh'); b.disabled = true; b.textContent = 'Checking…';
+      try { await store.wave('refresh', { door_ids: [d.id] }); await reload(); const nd = doors.find(x => x.id === d.id); if (nd && editing?.id === d.id) { editing = { ...editing, ...pickInv(nd) }; renderInvBox(); } toast('Invoice status updated'); }
+      catch (e) { toast(e.message, 4000); b.disabled = false; b.textContent = 'Check payment'; }
+    };
+    return;
+  }
+  if (editStatus !== 'sold') { box.hidden = true; return; }
+  box.innerHTML = `<div class="inv-row"><span class="grow"><strong>Sold!</strong> Send the customer a Wave invoice.</span></div><button id="invOpen" class="btn primary" type="button">Send Wave invoice</button>`;
+  box.hidden = false;
+  $('#invOpen').onclick = openInvoice;
+}
+const pickInv = d => ({ wave_invoice_id: d.wave_invoice_id, invoice_number: d.invoice_number, invoice_url: d.invoice_url, invoice_status: d.invoice_status, invoice_total: d.invoice_total, invoice_due: d.invoice_due, invoiced_at: d.invoiced_at, invoiced_by: d.invoiced_by });
+
+let waveProducts = null;
+async function loadProducts() {
+  if (waveProducts) return waveProducts;
+  const r = await store.wave('products'); waveProducts = r.products || []; return waveProducts;
+}
+function lineHtml(i) {
+  const opts = ['<option value="">Choose product…</option>'].concat((waveProducts || []).map(p => `<option value="${esc(p.id)}">${esc(p.name)}${p.unitPrice != null ? ' — ' + esc(usd(p.unitPrice)) : ''}</option>`)).join('');
+  return `<div class="inv-line" data-i="${i}"><label>Product<select class="ip">${opts}</select></label><label>Qty<input class="iq" type="number" min="1" step="1" value="1" inputmode="numeric"></label><label>Price<input class="iu" type="number" min="0" step="0.01" inputmode="decimal"></label><button class="rm" type="button" aria-label="Remove line">×</button></div>`;
+}
+function invRecalc() {
+  let t = 0;
+  $$('#invLines .inv-line').forEach(l => { t += (Number(l.querySelector('.iq').value) || 0) * (Number(l.querySelector('.iu').value) || 0); });
+  $('#invTotal').textContent = usd(t);
+}
+async function openInvoice() {
+  // save the door card first so name/phone/email/status typed in it are in place
+  const ok = await saveCurrentDoor(true); if (!ok) return;
+  if (!editing.homeowner) { toast("Add the homeowner's name first", 3000); $('#fName').focus(); return; }
+  $('#invMsg').textContent = ''; $('#invMemo').value = '';
+  $('#invEmail').value = editing.email || '';
+  $('#invWho').textContent = `${editing.homeowner}${editing.address ? ' · ' + editing.address : ''}`;
+  $('#invLines').innerHTML = '<p class="meta">Loading your Wave products…</p>';
+  $('#invTotal').textContent = usd(0);
+  $('#invSheet').hidden = false;
+  try { await loadProducts(); $('#invLines').innerHTML = lineHtml(0); if (!waveProducts.length) $('#invMsg').textContent = 'No products found in Wave. Add your packages under Sales > Products & Services in Wave.'; }
+  catch (e) { $('#invLines').innerHTML = ''; $('#invMsg').textContent = e.message; }
+}
+$('#invClose').onclick = () => { $('#invSheet').hidden = true; };
+$('#invAdd').onclick = () => { if (!waveProducts) return; $('#invLines').insertAdjacentHTML('beforeend', lineHtml($$('#invLines .inv-line').length)); };
+$('#invLines').addEventListener('change', e => {
+  const sel = e.target.closest('.ip'); if (sel) { const p = (waveProducts || []).find(x => x.id === sel.value); const u = sel.closest('.inv-line').querySelector('.iu'); u.value = p && p.unitPrice != null ? p.unitPrice : ''; }
+  invRecalc();
+});
+$('#invLines').addEventListener('input', invRecalc);
+$('#invLines').addEventListener('click', e => { const rm = e.target.closest('.rm'); if (rm && $$('#invLines .inv-line').length > 1) { rm.closest('.inv-line').remove(); invRecalc(); } });
+$('#invForm').addEventListener('submit', async e => {
+  e.preventDefault(); const msg = $('#invMsg'); msg.textContent = '';
+  const items = $$('#invLines .inv-line').map(l => ({ productId: l.querySelector('.ip').value, quantity: l.querySelector('.iq').value, unitPrice: l.querySelector('.iu').value })).filter(x => x.productId);
+  if (!items.length) { msg.textContent = 'Choose at least one product.'; return; }
+  if (items.some(x => x.unitPrice === '' || Number(x.unitPrice) <= 0)) { msg.textContent = 'Every line needs a price.'; return; }
+  const btn = $('#invSend'); btn.disabled = true; btn.textContent = 'Sending…';
+  try {
+    const r = await store.wave('invoice', { door_id: editing.id, email: $('#invEmail').value.trim(), items, memo: $('#invMemo').value.trim() });
+    $('#invSheet').hidden = true; toast(`Invoice #${r.invoiceNumber} emailed (${usd(r.total)})`, 3500);
+    await reload(); const nd = doors.find(x => x.id === editing?.id); if (nd) { editing = { ...editing, ...pickInv(nd), email: nd.email }; $('#fEmail').value = nd.email || ''; renderInvBox(); }
+  } catch (err) {
+    msg.textContent = err.message;
+    await reload(); const nd = doors.find(x => x.id === editing?.id); if (nd && nd.wave_invoice_id) { editing = { ...editing, ...pickInv(nd) }; renderInvBox(); }
+  } finally { btn.disabled = false; btn.textContent = 'Create & email invoice'; }
+});
 
 /* ---------------- filters ---------------- */
 $('#filterBtn').onclick = () => {
@@ -375,21 +472,34 @@ $('.tabs').addEventListener('click', e => {
 });
 
 /* ---------------- list ---------------- */
-seg('#listSeg', k => { listMode = k; renderList(); });
+let lastInvRefresh = 0;
+seg('#listSeg', k => {
+  listMode = k; renderList();
+  if (k === 'inv' && store.wave && Date.now() - lastInvRefresh > 60000 && doors.some(d => d.wave_invoice_id && !/PAID/.test(d.invoice_status || ''))) {
+    lastInvRefresh = Date.now();
+    store.wave('refresh').then(r => { if (r?.updated) { toast(`${r.updated} invoice${r.updated > 1 ? 's' : ''} updated`); } return reload(); }).catch(() => {});
+  }
+});
 $('#search').addEventListener('input', () => renderList());
 
 function renderList() {
   const q = $('#search').value.trim().toLowerCase();
   let rows = doors.slice();
   if (listMode === 'follow') rows = rows.filter(d => d.follow_up && d.status !== 'sold' && d.status !== 'dnk' && d.status !== 'not_interested').sort((a, b) => a.follow_up.localeCompare(b.follow_up));
+  else if (listMode === 'inv') rows = rows.filter(d => d.wave_invoice_id).sort((a, b) => { const pa = /PAID/.test(a.invoice_status || '') ? 1 : 0, pb = /PAID/.test(b.invoice_status || '') ? 1 : 0; return pa - pb || (b.invoiced_at || '').localeCompare(a.invoiced_at || ''); });
   else { if (listMode === 'mine') rows = rows.filter(isMine); rows.sort((a, b) => (b.updated_at || '').localeCompare(a.updated_at || '')); }
   if (q) rows = rows.filter(d => [d.address, d.homeowner, d.phone, d.email].some(v => (v || '').toLowerCase().includes(q)));
   rows = rows.slice(0, 300);
   const ul = $('#doorList');
-  if (!rows.length) { ul.innerHTML = `<li class="empty" style="display:block;border:0;background:none">${listMode === 'follow' ? 'No follow-ups scheduled.' : 'No doors yet. Tap + on the map to log one.'}</li>`; return; }
+  if (!rows.length) { ul.innerHTML = `<li class="empty" style="display:block;border:0;background:none">${listMode === 'follow' ? 'No follow-ups scheduled.' : listMode === 'inv' ? 'No invoices yet. Mark a door Sold to send one.' : 'No doors yet. Tap + on the map to log one.'}</li>`; return; }
   const now = new Date().toISOString();
   ul.innerHTML = rows.map(d => {
     const s = ST[d.status] || ST.no_answer;
+    if (listMode === 'inv') {
+      const st = d.invoice_status || 'SENT';
+      const sub = [`#${d.invoice_number}`, d.homeowner, usd(d.invoice_total), d.invoice_due > 0 && !/PAID/.test(st) ? 'due ' + usd(d.invoice_due) : '', nameOf(d.invoiced_by)].filter(Boolean).join(' · ');
+      return `<li data-id="${esc(d.id)}"><i class="dot" style="background:${s.color}"></i><span class="a">${esc(d.address || 'No address')}</span><span class="pill ${esc(st)}">${esc(INV_LABEL[st] || st)}</span><span class="s">${esc(sub)}</span></li>`;
+    }
     const when = listMode === 'follow' ? fmt(d.follow_up) : fmtDay(d.updated_at);
     const over = listMode === 'follow' && d.follow_up < now;
     const sub = [s.label, d.homeowner, d.phone, listMode !== 'mine' ? nameOf(d.updated_by || d.created_by) : ''].filter(Boolean).join(' · ');
@@ -424,6 +534,11 @@ async function renderStats() {
   const rows = Object.entries(by).sort((a, b) => b[1].sold - a[1].sold || b[1].appointment - a[1].appointment || b[1].knocks - a[1].knocks);
   const tot = rows.reduce((t, [, r]) => ({ knocks: t.knocks + r.knocks, callback: t.callback + r.callback, appointment: t.appointment + r.appointment, sold: t.sold + r.sold }), { knocks: 0, callback: 0, appointment: 0, sold: 0 });
   $('#statTotals').innerHTML = [['Knocks', tot.knocks], ['Callbacks', tot.callback], ['Appts', tot.appointment], ['Sold', tot.sold]].map(([l, n]) => `<div><b>${n}</b><small>${l}</small></div>`).join('');
+  const sinceIso = since.toISOString();
+  const inv = doors.filter(d => d.wave_invoice_id && d.invoiced_at >= sinceIso);
+  const billed = inv.reduce((t, d) => t + (Number(d.invoice_total) || 0), 0);
+  const collected = inv.reduce((t, d) => t + Math.max(0, (Number(d.invoice_total) || 0) - (Number(d.invoice_due) || 0)), 0);
+  $('#moneyTotals').innerHTML = store.demo ? '' : `<div><b>${usd(billed)}</b><small>Invoiced (${inv.length})</small></div><div><b>${usd(collected)}</b><small>Collected</small></div>`;
   const pct = r => r.knocks ? Math.round((r.appointment + r.sold) / r.knocks * 100) + '%' : '—';
   $('#board tbody').innerHTML = rows.map(([email, r]) => `<tr><td>${esc(nameOf(email))}</td><td>${r.knocks}</td><td>${r.callback}</td><td>${r.appointment}</td><td>${r.sold}</td><td>${pct(r)}</td></tr>`).join('');
 }

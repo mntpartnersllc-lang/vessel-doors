@@ -69,9 +69,10 @@
       <h1>Doors</h1>
       <input id="search" type="search" placeholder="Search address, name, phone">
       <div class="seg" id="listSeg">
-        <button data-k="follow" class="on" type="button">Follow-ups</button>
+        <button data-k="follow" class="on" type="button">Follow-up</button>
         <button data-k="recent" type="button">Recent</button>
         <button data-k="mine" type="button">Mine</button>
+        <button data-k="inv" type="button">Invoices</button>
       </div>
     </header>
     <ul id="doorList" class="door-list"></ul>
@@ -88,6 +89,7 @@
       </div>
     </header>
     <div id="statTotals" class="totals"></div>
+    <div id="moneyTotals" class="totals money"></div>
     <div class="table-wrap">
       <table id="board">
         <thead><tr><th>Rep</th><th>Knocks</th><th>Callbacks</th><th>Appts</th><th>Sold</th><th>Appt %</th></tr></thead>
@@ -125,6 +127,7 @@
       <label>Follow-up<input id="fFollow" type="datetime-local"></label>
     </div>
     <label>Note for this visit<textarea id="fNote" rows="3" placeholder="What happened at the door"></textarea></label>
+    <div id="invBox" class="inv-box" hidden></div>
     <div class="sheet-actions">
       <button id="fDelete" class="btn danger" type="button" hidden>Delete</button>
       <a id="fCall" class="btn" hidden>Call</a>
@@ -132,6 +135,23 @@
     </div>
     <h3 class="hist-h">History</h3>
     <ul id="fHistory" class="history"></ul>
+  </form>
+</section>
+
+<!-- Invoice sheet -->
+<section id="invSheet" class="sheet" hidden role="dialog" aria-modal="true">
+  <div class="grab"></div>
+  <form id="invForm">
+    <div class="sheet-head"><strong>Send Wave invoice</strong><button id="invClose" class="x" type="button" aria-label="Close">×</button></div>
+    <p id="invWho" class="meta"></p>
+    <label>Customer email<input id="invEmail" type="email" autocomplete="off" required></label>
+    <div id="invLines" class="inv-lines"></div>
+    <button id="invAdd" class="btn" type="button">+ Add another product</button>
+    <label>Note on invoice (optional)<textarea id="invMemo" rows="2" placeholder="e.g. Install scheduled 12/5"></textarea></label>
+    <div class="inv-total"><span>Total</span><b id="invTotal">$0.00</b></div>
+    <p id="invMsg" class="msg" role="alert"></p>
+    <button id="invSend" class="btn primary" type="submit">Create &amp; email invoice</button>
+    <p class="fine-login">Wave emails the customer an invoice with a Pay Now button (card or bank). Products and prices come from your Wave account.</p>
   </form>
 </section>
 

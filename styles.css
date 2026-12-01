@@ -68,7 +68,7 @@ label input,label textarea{margin-top:4px;color:var(--ink);font-weight:400}
 .vhead{position:sticky;top:0;z-index:2;background:var(--bg);padding:calc(14px + var(--safe-t)) 16px 10px;display:grid;gap:10px}
 .vhead h1{margin:0;font-size:26px;color:var(--navy)}
 .seg{display:flex;background:#e6edf2;border-radius:12px;padding:3px;gap:3px}
-.seg button{flex:1;min-height:38px;border:0;border-radius:9px;background:none;font-weight:600;color:var(--muted);cursor:pointer;font-size:14px}
+.seg button{flex:1;min-height:38px;border:0;border-radius:9px;background:none;font-weight:600;color:var(--muted);cursor:pointer;font-size:14px;white-space:nowrap;padding:0 4px}
 .seg button.on{background:#fff;color:var(--ink);box-shadow:0 1px 3px rgba(0,0,0,.12)}
 .door-list{list-style:none;margin:0;padding:0 12px 20px}
 .door-list li{background:#fff;border:1px solid var(--line);border-radius:14px;padding:12px 14px;margin-top:8px;display:grid;grid-template-columns:auto 1fr auto;gap:4px 10px;align-items:center;cursor:pointer}
@@ -125,3 +125,18 @@ tr:last-child td{border-bottom:0}
 .me-btns{display:flex;gap:8px}
 #pwForm{display:grid;gap:12px}
 #pwForm p{margin:0}
+
+.inv-box{border:1px solid var(--line);border-radius:14px;padding:12px;display:grid;gap:8px;background:#f8fbfd}
+.inv-row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.inv-row .grow{flex:1}
+.pill{display:inline-block;border-radius:10px;padding:2px 8px;font-size:12px;font-weight:700;color:#fff;background:#8a94a6;white-space:nowrap}
+.pill.PAID,.pill.OVERPAID{background:#30a46c}.pill.PARTIAL{background:#3e7bfa}.pill.OVERDUE{background:#e5484d}.pill.SENT,.pill.VIEWED,.pill.UNPAID{background:#f5a524}
+#invForm{display:grid;gap:12px}
+.inv-lines{display:grid;gap:10px}
+.inv-line{display:grid;grid-template-columns:minmax(0,1fr) 64px 104px 36px;gap:6px;align-items:end}
+.inv-line select{font:inherit;font-size:16px;width:100%;border:1px solid var(--line);border-radius:10px;padding:10px 8px;background:#fff;min-height:44px}
+.inv-line .rm{min-height:44px;border:0;background:none;font-size:22px;color:var(--muted);cursor:pointer}
+.inv-total{display:flex;justify-content:space-between;font-size:18px;padding:6px 2px;border-top:1px solid var(--line)}
+.totals.money{grid-template-columns:repeat(2,minmax(0,1fr));padding-top:8px}
+.totals.money:empty{display:none}
+@media(max-width:380px){.inv-line{grid-template-columns:minmax(0,1fr) 56px 92px 32px}}
