@@ -650,6 +650,25 @@ $('#qConvert').onclick = async () => {
   await openInvoice(pendingQuote);
 };
 
+
+/* ---------------- Prices tab (menu to show the customer) ---------------- */
+const MENU = [
+  { key: '1.0', fit: '1–2 bathrooms' },
+  { key: '1.5', fit: '2.5–3 bathrooms' },
+  { key: '2.0', fit: '3.5+ bathrooms or over 3,000 sq ft' },
+];
+let showEss = false, pSel = null;
+function renderPrices() {
+  $('#pInc').innerHTML = INCLUDED.map(t => `<li>${esc(t)}</li>`).join('');
+  const cards = MENU.map(m => { const p = PACKAGES[m.key]; return `<button class="p-card${pSel === m.key ? ' sel' : ''}" data-k="${m.key}" type="button"><span class="sz">${esc(m.key)} System</span><span class="fit">${esc(m.fit)}</span><span class="pr">${esc(usd(listPrice(p)).replace('.00', ''))}</span></button>`; });
+  if (showEss) { const e = PACKAGES.essential; cards.push(`<button class="p-card ess${pSel === 'essential' ? ' sel' : ''}" data-k="essential" type="button"><span class="sz">Essential</span><span class="fit">Budget option</span><span class="pr">${esc(usd(listPrice(e)).replace('.00', ''))}</span></button>`); }
+  $('#pCards').innerHTML = cards.join('');
+  $('#pBudget').textContent = showEss ? 'Hide budget option' : 'Budget option';
+  if (store.wave && !waveProducts) loadProducts().then(renderPrices).catch(() => {});
+}
+$('#pCards').addEventListener('click', e => { const b = e.target.closest('.p-card'); if (!b) return; pSel = pSel === b.dataset.k ? null : b.dataset.k; renderPrices(); });
+$('#pBudget').onclick = () => { showEss = !showEss; if (!showEss && pSel === 'essential') pSel = null; renderPrices(); };
+
 /* ---------------- City water reports (live from vesselfiltration.com) ---------------- */
 const SITE = 'https://vesselfiltration.com/';
 let CITIES = null, waterCity = null, lastGeoCityAt = 0, lastGeoCityLL = null, waterLoading = null;
@@ -784,7 +803,8 @@ seg('#filterWhen', k => { filt.days = k; drawPins(); });
 $('.tabs').addEventListener('click', e => {
   const b = e.target.closest('button'); if (!b) return;
   $$('.tabs button').forEach(x => x.classList.toggle('on', x === b));
-  ['map', 'list', 'stats'].forEach(v => $('#view-' + v).hidden = v !== b.dataset.v);
+  ['map', 'list', 'prices', 'stats'].forEach(v => $('#view-' + v).hidden = v !== b.dataset.v);
+  if (b.dataset.v === 'prices') renderPrices();
   if (b.dataset.v === 'map') setTimeout(() => map.invalidateSize(), 0);
   if (b.dataset.v === 'list') renderList();
   if (b.dataset.v === 'stats') renderStats();

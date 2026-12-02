@@ -84,6 +84,19 @@
     <ul id="doorList" class="door-list"></ul>
   </div>
 
+  <!-- PRICES VIEW (show the customer) -->
+  <div id="view-prices" class="view prices" hidden>
+    <header class="p-head">
+      <div class="brand light"><span class="drop"></span>Vessel Filtration</div>
+      <h1>Whole Home System</h1>
+      <p>Every system includes:</p>
+      <ul class="p-inc" id="pInc"></ul>
+    </header>
+    <div id="pCards" class="p-cards"></div>
+    <p class="p-terms">Installed price. Paid in full at signing — no deposit. You have 3 days to cancel at no cost. Cancelling after 3 days but before installation carries a 35% restocking fee.</p>
+    <div class="p-foot"><button id="pBudget" class="linkbtn" type="button">Budget option</button></div>
+  </div>
+
   <!-- STATS VIEW -->
   <div id="view-stats" class="view" hidden>
     <header class="vhead">
@@ -109,6 +122,7 @@
   <nav class="tabs">
     <button data-v="map" class="on" type="button">Map</button>
     <button data-v="list" type="button">Doors<span id="dueBadge" class="badge" hidden></span></button>
+    <button data-v="prices" type="button">Prices</button>
     <button data-v="stats" type="button">Scoreboard</button>
   </nav>
 </section>
