@@ -182,6 +182,7 @@ async function enter() {
   try { team = await store.team(); } catch { team = [me]; }
   if (!map) initMap();
   if (store.water) { setWaterChip(null, 'Water report'); loadWater().catch(() => {}); }
+  try { if (!localStorage.getItem('vd_hold_tip')) { setTimeout(() => toast('Tip: press and hold on a house to log it', 4000), 1500); localStorage.setItem('vd_hold_tip', '1'); } } catch {}
   await reload();
   let t; store.subscribe(() => { clearTimeout(t); t = setTimeout(reload, 400); });
   document.addEventListener('visibilitychange', () => { if (!document.hidden) reload(); });
@@ -205,6 +206,8 @@ function initMap() {
   }
   map.createPane('doors'); map.getPane('doors').style.zIndex = 650;
   layer = L.layerGroup().addTo(map);
+  map.on('contextmenu', e => openHold(e.latlng, null));
+  map.on('click movestart zoomstart', () => { if (Date.now() - holdOpenedAt > 450) closeHold(); });
   $('#legend').innerHTML = STATUSES.map(s => `<span><i class="dot" style="background:${s.color}"></i>${esc(s.label)}</span>`).join('');
   locate(true);
 }
@@ -227,6 +230,7 @@ function drawPins() {
     const big = d.status === 'sold' || d.status === 'appointment';
     const m = L.circleMarker([d.lat, d.lng], { pane: 'doors', radius: big ? 11 : 9, color: '#fff', weight: 2.5, fillColor: s.color, fillOpacity: 1 });
     m.on('click', () => openDoor(d));
+    m.on('contextmenu', e => { L.DomEvent.stopPropagation(e); L.DomEvent.preventDefault(e.originalEvent || e); openHold(e.latlng, d); });
     m.addTo(layer); markers.set(d.id, m);
   }
   const n = (filt.statuses.size < STATUSES.length ? 1 : 0) + (filt.who !== 'all' ? 1 : 0) + (filt.days !== 'all' ? 1 : 0);
@@ -320,6 +324,66 @@ async function reverseGeocode(lat, lng) {
     if (!line) inp.placeholder = 'Type the address';
   } catch { $('#fAddress').placeholder = 'Type the address'; }
 }
+
+
+/* ---------------- Press-and-hold on a house ---------------- */
+let holdAt = null, holdDoor = null, holdPing = null, holdOpenedAt = 0;
+function closeHold() { $('#holdMenu').hidden = true; if (holdPing) { holdPing.remove(); holdPing = null; } holdAt = null; holdDoor = null; }
+function openHold(latlng, door) {
+  if (!map || $('#crosshair').hidden === false) return;
+  closeHold();
+  if (!door) {
+    const near = doors.map(d => ({ d, m: meters(latlng, { lat: d.lat, lng: d.lng }) })).filter(x => x.m < DUP_METERS).sort((a, b) => a.m - b.m)[0];
+    door = near ? near.d : null;
+  }
+  holdDoor = door; holdAt = door ? L.latLng(door.lat, door.lng) : latlng; holdOpenedAt = Date.now();
+  if (!door) holdPing = L.marker(holdAt, { icon: L.divIcon({ className: '', html: '<div class="hold-ping"></div>', iconSize: [22, 22] }), interactive: false }).addTo(map);
+  try { navigator.vibrate && navigator.vibrate(15); } catch {}
+  $('#holdTitle').textContent = door ? (door.address || 'Logged door') + ' · ' + (ST[door.status]?.label || '') : 'New door — finding address…';
+  $('#holdGrid').innerHTML = STATUSES.map(s => `<button type="button" data-k="${s.k}" class="${door && door.status === s.k ? 'cur' : ''}"><i class="dot" style="background:${s.color}"></i>${esc(s.label)}</button>`).join('');
+  // place the menu near the finger, kept inside the map
+  const p = map.latLngToContainerPoint(holdAt), box = $('#view-map').getBoundingClientRect(), menu = $('#holdMenu');
+  menu.hidden = false;
+  const w = menu.offsetWidth, h = menu.offsetHeight;
+  let x = p.x - w / 2, y = p.y - h - 22; if (y < 64) y = p.y + 22;
+  x = Math.max(8, Math.min(box.width - w - 8, x)); y = Math.max(8, Math.min(box.height - h - 8, y));
+  menu.style.left = x + 'px'; menu.style.top = y + 'px';
+  if (!door) holdAddress(holdAt);
+}
+let holdAddrLine = '';
+async function holdAddress(ll) {
+  holdAddrLine = '';
+  try {
+    const r = await fetch(`https://nominatim.openstreetmap.org/reverse?format=jsonv2&zoom=18&addressdetails=1&lat=${ll.lat}&lon=${ll.lng}`, { headers: { 'Accept-Language': 'en' } });
+    const a = (await r.json()).address || {};
+    const line = [[a.house_number, a.road].filter(Boolean).join(' '), a.city || a.town || a.village || a.suburb].filter(Boolean).join(', ');
+    if (holdAt && holdAt.equals(ll)) { holdAddrLine = line; $('#holdTitle').textContent = line || 'New door'; }
+    return line;
+  } catch { if (holdAt && holdAt.equals(ll)) $('#holdTitle').textContent = 'New door'; return ''; }
+}
+$('#holdGrid').addEventListener('click', async e => {
+  const b = e.target.closest('button'); if (!b || !holdAt) return;
+  const k = b.dataset.k, door = holdDoor, at = holdAt, addr = holdAddrLine;
+  closeHold();
+  if (!QUICK_SAVE.includes(k)) {
+    // Callback / Appt / Sold need a name and phone — open the full card with the status already picked
+    await openDoor(door ? door : { lat: at.lat, lng: at.lng, status: null, address: addr });
+    if (!door && !addr) reverseGeocode(at.lat, at.lng);
+    editStatus = k; paintStatus(); renderInvBox(); setTimeout(() => $('#fName').focus(), 60);
+    return;
+  }
+  try {
+    const row = await store.saveDoor(door ? { id: door.id, status: k } : { lat: at.lat, lng: at.lng, status: k, address: addr || null }, { status: k, note: null });
+    toast(`Logged: ${ST[k].label}${(door?.address || addr) ? ' · ' + (door?.address || addr).split(',')[0] : ''}`);
+    await reload();
+    if (!door && !addr) { const line = await (async () => { try { const r = await fetch(`https://nominatim.openstreetmap.org/reverse?format=jsonv2&zoom=18&addressdetails=1&lat=${at.lat}&lon=${at.lng}`, { headers: { 'Accept-Language': 'en' } }); const a = (await r.json()).address || {}; return [[a.house_number, a.road].filter(Boolean).join(' '), a.city || a.town || a.village || a.suburb].filter(Boolean).join(', '); } catch { return ''; } })(); if (line && row?.id) { await store.saveDoor({ id: row.id, address: line }, null); reload(); } }
+  } catch (err) { toast('Save failed: ' + (err.message || err), 4000); }
+});
+$('#holdMore').onclick = async () => {
+  const door = holdDoor, at = holdAt, addr = holdAddrLine; closeHold(); if (!at) return;
+  await openDoor(door ? door : { lat: at.lat, lng: at.lng, status: null, address: addr });
+  if (!door && !addr) reverseGeocode(at.lat, at.lng);
+};
 
 /* ---------------- door sheet ---------------- */
 $('#fMove').onclick = () => {

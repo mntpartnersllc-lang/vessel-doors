@@ -34,7 +34,7 @@ label input,label textarea{margin-top:4px;color:var(--ink);font-weight:400}
 .demo-bar{background:#fff4d6;color:#7a5600;font-size:13px;text-align:center;padding:6px;padding-top:calc(6px + var(--safe-t))}
 .view{flex:1;position:relative;overflow:auto}
 #view-map{overflow:hidden}
-#map{position:absolute;inset:0;background:#dfe7ee}
+#map{position:absolute;inset:0;background:#dfe7ee;-webkit-touch-callout:none;-webkit-user-select:none;user-select:none}
 .tabs{display:grid;grid-template-columns:repeat(3,1fr);height:calc(var(--tabs) + var(--safe-b));padding-bottom:var(--safe-b);background:#fff;border-top:1px solid var(--line)}
 .tabs button{border:0;background:none;font-weight:600;color:var(--muted);position:relative;cursor:pointer}
 .tabs button.on{color:var(--water)}
@@ -191,3 +191,11 @@ tr:last-child td{border-bottom:0}
 .q-why b{color:#ffb4a6}
 .q-terms{font-size:12px;color:#b9c8d3;line-height:1.45;border-top:1px solid rgba(255,255,255,.15);padding-top:10px}
 .q-acts{display:flex;justify-content:space-between}
+
+.hold-menu{position:absolute;z-index:600;width:236px;background:#fff;border-radius:16px;box-shadow:0 8px 28px rgba(0,0,0,.32);padding:10px;display:grid;gap:8px}
+.hold-title{font-size:13px;font-weight:700;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.hold-grid{display:grid;grid-template-columns:1fr 1fr;gap:6px}
+.hold-grid button{min-height:44px;border-radius:11px;border:2px solid var(--line);background:#fff;font-weight:700;font-size:13px;display:flex;gap:6px;align-items:center;justify-content:flex-start;padding:0 8px;cursor:pointer;line-height:1.1;text-align:left}
+.hold-grid button.cur{border-color:var(--ink)}
+.hold-menu .linkbtn{justify-self:center;font-size:13px;min-height:32px;padding:4px}
+.hold-ping{width:22px;height:22px;border-radius:50%;border:3px solid #fff;background:var(--water);box-shadow:0 0 0 6px rgba(31,143,214,.3)}
