@@ -15,6 +15,7 @@ const STATUSES = [
 ];
 const ST = Object.fromEntries(STATUSES.map(s => [s.k, s]));
 const DUP_METERS = 12;
+const QUICK_SAVE = ['no_answer', 'not_interested', 'dnk'];
 
 const $ = s => document.querySelector(s);
 const $$ = s => [...document.querySelectorAll(s)];
@@ -114,6 +115,7 @@ const store = (CFG.SUPABASE_URL && CFG.SUPABASE_ANON_KEY && window.supabase) ? s
 
 /* ---------------- state ---------------- */
 let me = null, team = [], doors = [], map = null, layer = null, markers = new Map();
+let gpsAcc = null, autoAddr = '', movingPin = false, paintStatus = () => {}, pendingQuote = null;
 let editing = null, editStatus = 'no_answer', meMarker = null, meCircle = null, watchId = null, firstFix = true;
 const filt = { statuses: new Set(STATUSES.map(s => s.k)), who: 'all', days: 'all' };
 let listMode = 'follow', statRange = 'today';
@@ -236,7 +238,7 @@ function locate(quiet) {
   if (watchId !== null) { if (meMarker) map.setView(meMarker.getLatLng(), Math.max(map.getZoom(), 17)); return; }
   firstFix = true;
   watchId = navigator.geolocation.watchPosition(p => {
-    const ll = [p.coords.latitude, p.coords.longitude];
+    const ll = [p.coords.latitude, p.coords.longitude]; gpsAcc = p.coords.accuracy;
     if (!meMarker) {
       meMarker = L.marker(ll, { icon: L.divIcon({ className: '', html: '<div class="me-dot"></div>', iconSize: [16, 16] }), interactive: false, zIndexOffset: 1000 }).addTo(map);
       meCircle = L.circle(ll, { radius: p.coords.accuracy, color: '#2a7ef5', weight: 1, fillOpacity: .08, interactive: false }).addTo(map);
@@ -252,7 +254,30 @@ function locate(quiet) {
 $('#locateBtn').onclick = () => locate(false);
 
 /* add-door flow: crosshair at map center, tap "Drop pin here" */
-$('#addBtn').onclick = () => { $('#addChoice').hidden = false; $('.fabs').hidden = true; };
+const MAX_ACC = 35; // metres; fuzzier than this and we ask the rep to place the pin
+const freshFix = () => new Promise(res => {
+  if (!navigator.geolocation) return res(null);
+  navigator.geolocation.getCurrentPosition(p => {
+    const ll = [p.coords.latitude, p.coords.longitude]; gpsAcc = p.coords.accuracy;
+    if (meMarker) { meMarker.setLatLng(ll); meCircle.setLatLng(ll).setRadius(gpsAcc); }
+    res(ll);
+  }, () => res(null), { enableHighAccuracy: true, maximumAge: 3000, timeout: 2500 });
+});
+$('#addBtn').onclick = async () => {
+  const b = $('#addBtn'); if (b.disabled) return; b.disabled = true;
+  try { if (meMarker) await freshFix(); } finally { b.disabled = false; }
+  if (!meMarker || gpsAcc == null || gpsAcc > MAX_ACC) {
+    if (!meMarker) locate(true);
+    toast(meMarker ? `GPS is fuzzy right now (±${Math.round(gpsAcc)} m) — place the pin yourself` : 'Waiting on GPS — place the pin or type the address', 3500);
+    $('#addChoice').hidden = false; $('.fabs').hidden = true; return;
+  }
+  const ll = meMarker.getLatLng(); const here = { lat: ll.lat, lng: ll.lng };
+  map.setView(ll, Math.max(map.getZoom(), 18));
+  const near = doors.map(d => ({ d, m: meters(here, { lat: d.lat, lng: d.lng }) })).filter(x => x.m < DUP_METERS).sort((a, b) => a.m - b.m)[0];
+  if (near) { toast('Already logged — tap a status to log this knock'); return openDoor(near.d); }
+  openDoor({ lat: here.lat, lng: here.lng, status: null, address: '' });
+  reverseGeocode(here.lat, here.lng);
+};
 $('#choiceCancel').onclick = () => { $('#addChoice').hidden = true; $('.fabs').hidden = false; };
 $('#choiceType').onclick = () => {
   $('#addChoice').hidden = true; $('.fabs').hidden = false;
@@ -260,11 +285,17 @@ $('#choiceType').onclick = () => {
   $('#fAddress').placeholder = 'Type the address'; $('#fMeta').textContent = "New door — it goes on the map when you save";
   setTimeout(() => $('#fAddress').focus(), 50);
 };
-$('#choicePin').onclick = () => { $('#addChoice').hidden = true; $('#crosshair').hidden = false; $('#dropBar').hidden = false; $('.fabs').hidden = true; if (meMarker && firstFix === false) map.panTo(meMarker.getLatLng()); };
+$('#choicePin').onclick = () => { movingPin = false; $('#addChoice').hidden = true; $('#crosshair').hidden = false; $('#dropBar').hidden = false; $('.fabs').hidden = true; if (meMarker && firstFix === false) map.panTo(meMarker.getLatLng()); };
 const endDrop = () => { $('#crosshair').hidden = true; $('#dropBar').hidden = true; $('.fabs').hidden = false; };
-$('#dropCancel').onclick = endDrop;
+const reshowSheet = () => { $('#sheet').hidden = false; $('#sheetBack').hidden = false; };
+$('#dropCancel').onclick = () => { endDrop(); if (movingPin) { movingPin = false; reshowSheet(); } };
 $('#dropHere').onclick = () => {
   const c = map.getCenter(); endDrop();
+  if (movingPin && editing) {
+    movingPin = false; editing.lat = c.lat; editing.lng = c.lng; reshowSheet();
+    if (!$('#fAddress').value || $('#fAddress').value === autoAddr) { $('#fAddress').value = ''; reverseGeocode(c.lat, c.lng); }
+    return;
+  }
   const near = doors.map(d => ({ d, m: meters(c, { lat: d.lat, lng: d.lng }) })).filter(x => x.m < DUP_METERS).sort((a, b) => a.m - b.m)[0];
   if (near) { toast('A door is already logged here — opened it'); return openDoor(near.d); }
   openDoor({ lat: c.lat, lng: c.lng, status: 'no_answer', address: '' });
@@ -285,12 +316,24 @@ async function reverseGeocode(lat, lng) {
     const j = await r.json(); const a = j.address || {};
     const line = [[a.house_number, a.road].filter(Boolean).join(' '), a.city || a.town || a.village || a.suburb].filter(Boolean).join(', ');
     const inp = $('#fAddress');
-    if (editing && !editing.id && !inp.value) inp.value = line || '';
+    if (editing && !editing.id && !inp.value) { inp.value = line || ''; autoAddr = line || ''; }
     if (!line) inp.placeholder = 'Type the address';
   } catch { $('#fAddress').placeholder = 'Type the address'; }
 }
 
 /* ---------------- door sheet ---------------- */
+$('#fMove').onclick = () => {
+  if (!editing) return; movingPin = true;
+  $('#sheet').hidden = true; $('#sheetBack').hidden = true;
+  if (editing.lat != null) map.setView([editing.lat, editing.lng], Math.max(map.getZoom(), 18));
+  $('#crosshair').hidden = false; $('#dropBar').hidden = false; $('.fabs').hidden = true;
+};
+$('#fTypeAddr').onclick = () => {
+  if (!editing) return; editing.lat = null; editing.lng = null;
+  $('#fAddress').value = ''; $('#fAddress').placeholder = 'Type the address'; autoAddr = '';
+  $('#fMeta').textContent = 'New door — it goes on the map at this address when you save';
+  $('#fAddress').focus();
+};
 const statusBtns = (host, isOn, onTap) => {
   host.innerHTML = STATUSES.map(s => `<button type="button" data-k="${s.k}"><i class="dot" style="background:${s.color}"></i>${esc(s.label)}</button>`).join('');
   const paint = () => host.querySelectorAll('button').forEach(b => { const on = isOn(b.dataset.k); b.classList.toggle('on', on); b.style.background = on && host.id === 'fStatus' ? ST[b.dataset.k].color : ''; b.style.borderColor = on && host.id !== 'fStatus' ? ST[b.dataset.k].color : ''; });
@@ -299,15 +342,21 @@ const statusBtns = (host, isOn, onTap) => {
 };
 
 async function openDoor(d) {
-  editing = { ...d }; editStatus = d.status || 'no_answer';
+  editing = { ...d }; editStatus = d.status || null; autoAddr = '';
   $('#fAddress').value = d.address || '';
   $('#fAddress').placeholder = d.id ? 'Address' : 'Finding address…';
   $('#fName').value = d.homeowner || ''; $('#fPhone').value = d.phone || ''; $('#fEmail').value = d.email || '';
   $('#fFollow').value = toLocalInput(d.follow_up); $('#fNote').value = '';
   $('#fMeta').textContent = d.id ? `Logged by ${nameOf(d.created_by)} · ${fmtDay(d.created_at)} · last update ${fmt(d.updated_at)}${d.updated_by ? ' by ' + nameOf(d.updated_by) : ''}` : 'New door';
   $('#fDelete').hidden = !(d.id && me?.is_admin);
+  $('#fQuick').hidden = !!d.id;
+  if (!d.id) $('#fMeta').textContent = 'New door — tap a status. No Answer, Not Interested and Do Not Knock save right away.';
   const call = $('#fCall'); call.hidden = !d.phone; if (d.phone) call.href = 'tel:' + d.phone.replace(/[^\d+]/g, '');
-  statusBtns($('#fStatus'), k => k === editStatus, k => { editStatus = k; renderInvBox(); });
+  paintStatus = statusBtns($('#fStatus'), k => k === editStatus, k => {
+    editStatus = k; renderInvBox();
+    if (QUICK_SAVE.includes(k)) setTimeout(() => saveCurrentDoor(false), 120); // one-tap knock
+    else if (!$('#fName').value) setTimeout(() => $('#fName').focus(), 50);
+  });
   $('#fHistory').innerHTML = d.id ? '<li class="h1">Loading…</li>' : '<li class="h1">No visits yet.</li>';
   renderInvBox();
   $('#sheet').hidden = false; $('#sheetBack').hidden = false;
@@ -319,13 +368,17 @@ async function openDoor(d) {
     } catch { $('#fHistory').innerHTML = '<li class="h1">Could not load history.</li>'; }
   }
 }
-const closeSheet = () => { $('#waterSheet').hidden = true; $('#invSheet').hidden = true; $('#sheet').hidden = true; $('#filterSheet').hidden = true; $('#sheetBack').hidden = true; editing = null; };
+const closeSheet = () => { movingPin = false; $('#quoteSheet').hidden = true; $('#waterSheet').hidden = true; $('#invSheet').hidden = true; $('#sheet').hidden = true; $('#filterSheet').hidden = true; $('#sheetBack').hidden = true; editing = null; };
 $('#sheetClose').onclick = closeSheet; $('#sheetBack').onclick = closeSheet;
 
 $('#doorForm').addEventListener('submit', e => { e.preventDefault(); saveCurrentDoor(false); });
 
+let saving = false;
 async function saveCurrentDoor(keepOpen) {
-  if (!editing) return false;
+  if (!editing || saving) return false; saving = true;
+  try { return await saveCurrentDoorInner(keepOpen); } finally { saving = false; }
+}
+async function saveCurrentDoorInner(keepOpen) {
   const btn = $('#fSave'); btn.disabled = true;
   const fol = $('#fFollow').value;
   if (!editing.id && editing.lat == null) {
@@ -351,7 +404,7 @@ async function saveCurrentDoor(keepOpen) {
   }
   const door = {
     ...(editing.id ? { id: editing.id } : { lat: editing.lat, lng: editing.lng }),
-    address: $('#fAddress').value.trim() || null, status: editStatus,
+    address: $('#fAddress').value.trim() || null, status: editStatus || (editStatus = 'no_answer'),
     homeowner: $('#fName').value.trim() || null, phone: $('#fPhone').value.trim() || null,
     email: $('#fEmail').value.trim() || null, follow_up: fol ? new Date(fol).toISOString() : null,
   };
@@ -364,7 +417,7 @@ async function saveCurrentDoor(keepOpen) {
       await reload(); return true;
     }
     const at = [door.lat ?? editing.lat, door.lng ?? editing.lng];
-    closeSheet(); if (!$('#toast').hidden && /address|already/.test($('#toast').textContent)) {} else toast(isKnock ? `Logged: ${ST[editStatus].label}` : 'Saved');
+    closeSheet(); if (!$('#toast').hidden && /address|already/.test($('#toast').textContent)) {} else toast(isKnock ? `Logged: ${ST[editStatus].label}${door.address ? ' · ' + door.address.split(',')[0] : ''}` : 'Saved');
     await reload(); if (at[0] != null && !door.id) map.setView(at, Math.max(map.getZoom(), 17));
     return true;
   } catch (err) { toast('Save failed: ' + (err.message || err), 4000); return false; }
@@ -404,7 +457,7 @@ function renderInvBox() {
   if (editStatus !== 'sold') { box.hidden = true; return; }
   box.innerHTML = `<div class="inv-row"><span class="grow"><strong>Sold!</strong> Send the customer a Wave invoice.</span></div><button id="invOpen" class="btn primary" type="button">Send Wave invoice</button>`;
   box.hidden = false;
-  $('#invOpen').onclick = openInvoice;
+  $('#invOpen').onclick = () => openInvoice(pendingQuote && pendingQuote.door === editing.id ? pendingQuote : null);
 }
 const pickInv = d => ({ wave_invoice_id: d.wave_invoice_id, invoice_number: d.invoice_number, invoice_url: d.invoice_url, invoice_status: d.invoice_status, invoice_total: d.invoice_total, invoice_due: d.invoice_due, invoiced_at: d.invoiced_at, invoiced_by: d.invoiced_by });
 
@@ -422,17 +475,26 @@ function invRecalc() {
   $$('#invLines .inv-line').forEach(l => { t += (Number(l.querySelector('.iq').value) || 0) * (Number(l.querySelector('.iu').value) || 0); });
   $('#invTotal').textContent = usd(t);
 }
-async function openInvoice() {
+async function openInvoice(prefill) {
   // save the door card first so name/phone/email/status typed in it are in place
   const ok = await saveCurrentDoor(true); if (!ok) return;
-  if (!editing.homeowner) { toast("Add the homeowner's name first", 3000); $('#fName').focus(); return; }
+  if (prefill) prefill.door = editing.id;
+  renderInvBox();
+  if (!editing.homeowner) { toast("Add the homeowner's name, then tap Send Wave invoice", 3500); $('#fName').focus(); return; }
   $('#invMsg').textContent = ''; $('#invMemo').value = '';
   $('#invEmail').value = editing.email || '';
   $('#invWho').textContent = `${editing.homeowner}${editing.address ? ' · ' + editing.address : ''}`;
   $('#invLines').innerHTML = '<p class="meta">Loading your Wave products…</p>';
   $('#invTotal').textContent = usd(0);
   $('#invSheet').hidden = false;
-  try { await loadProducts(); $('#invLines').innerHTML = lineHtml(0); if (!waveProducts.length) $('#invMsg').textContent = 'No products found in Wave. Add your packages under Sales > Products & Services in Wave.'; }
+  try { await loadProducts(); $('#invLines').innerHTML = lineHtml(0);
+    if (prefill) {
+      const p = waveProducts.find(x => x.name.toLowerCase() === prefill.name.toLowerCase());
+      const l = $('#invLines .inv-line');
+      if (p) { l.querySelector('.ip').value = p.id; l.querySelector('.iu').value = prefill.price; invRecalc(); }
+      else $('#invMsg').textContent = `"${prefill.name}" isn't in Wave — pick the product by hand.`;
+    }
+    if (!waveProducts.length) $('#invMsg').textContent = 'No products found in Wave. Add your packages under Sales > Products & Services in Wave.'; }
   catch (e) { $('#invLines').innerHTML = ''; $('#invMsg').textContent = e.message; }
 }
 $('#invClose').onclick = () => { $('#invSheet').hidden = true; };
@@ -459,6 +521,70 @@ $('#invForm').addEventListener('submit', async e => {
   } finally { btn.disabled = false; btn.textContent = 'Create & email invoice'; }
 });
 
+
+
+/* ---------------- Quick quote ---------------- */
+const PACKAGES = {
+  '1.0': { name: 'Whole Home System 1.0', price: 5000 },
+  '1.5': { name: 'Whole Home System 1.5', price: 5500 },
+  '2.0': { name: 'Whole Home System 2.0', price: 6000 },
+  essential: { name: 'Essential Package', price: 3500 },
+};
+const INCLUDED = ['Whole-home filtration at the main — every tap and every shower', 'Tankless reverse osmosis drinking water at the kitchen sink', 'Alkaline remineralizer — RO water gets its minerals back', 'Professional installation'];
+let Q = { bath: 2, big: false, size: '1.0', auto: true, budget: false, price: null };
+const sizeFor = () => Q.big || Q.bath >= 4 ? '2.0' : Q.bath >= 3 ? '1.5' : '1.0';
+function qPkg() { return Q.budget ? PACKAGES.essential : PACKAGES[Q.size]; }
+function listPrice(pkg) { const w = (waveProducts || []).find(x => x.name.toLowerCase() === pkg.name.toLowerCase()); return w && w.unitPrice ? w.unitPrice : pkg.price; }
+function renderQuote() {
+  if (Q.auto) Q.size = sizeFor();
+  $$('#qBath button').forEach(b => b.classList.toggle('on', +b.dataset.k === Q.bath));
+  $$('#qSize button').forEach(b => b.classList.toggle('on', b.dataset.k === Q.size && !Q.budget));
+  $('#qBig').checked = Q.big;
+  const pkg = qPkg(), list = listPrice(pkg), price = Q.price != null ? Q.price : list;
+  const c = waterCity;
+  let why = '';
+  if (c && !Q.budget) {
+    const lines = [];
+    if (c.g) lines.push(`<div><b>${esc(c.g.v)} ${esc(c.g.u)}</b> ${esc(txt(c.g.m).toLowerCase())} measured in ${esc(c.n)} water — the federal limit is ${esc(c.g.l)}.</div>`);
+    else lines.push(`<div><b>${esc(txt(c.big))}</b> — ${esc(txt(c.lab))}</div>`);
+    if (c.hd) lines.push(`<div>About <b>${esc(c.hd)} grains</b> hardness.</div>`);
+    lines.push(`<div style="color:#b9c8d3;font-size:12px">Source: ${esc(txt(c.src))}</div>`);
+    why = `<div class="q-why">${lines.join('')}</div>`;
+  }
+  $('#qCard').innerHTML = `
+    <div class="q-k">${Q.budget ? 'Budget option' : 'Recommended for this home'}</div>
+    <div class="q-name">${esc(pkg.name)}</div>
+    <div class="q-price"><b>${esc(usd(price).replace('.00', ''))}</b>${price < list ? `<s>${esc(usd(list).replace('.00', ''))}</s>` : ''}<span style="color:#b9c8d3;font-size:14px">installed</span></div>
+    ${Q.budget ? `<ul class="q-inc"><li>Essential water filtration package</li><li>Professional installation</li></ul>` : `<ul class="q-inc">${INCLUDED.map(t => `<li>${esc(t)}</li>`).join('')}</ul>`}
+    ${why}
+    <div class="q-terms">Paid in full at signing — no deposit. You have 3 days to cancel at no cost. Cancelling after 3 days but before installation carries a 35% restocking fee.</div>`;
+  $('#qBudget').textContent = Q.budget ? 'Back to recommended' : 'Budget option';
+  if (!$('#qAdjBox').hidden) $('#qPrice').value = price;
+}
+async function openQuote() {
+  Q = { bath: 2, big: false, size: '1.0', auto: true, budget: false, price: null };
+  $('#qAdjBox').hidden = true;
+  $('#quoteSheet').hidden = false; $('#sheet').hidden = true; $('#sheetBack').hidden = false;
+  renderQuote();
+  if (store.wave && !waveProducts) loadProducts().then(renderQuote).catch(() => {});
+}
+$('#fQuote').onclick = openQuote;
+$('#qClose').onclick = () => { $('#quoteSheet').hidden = true; if (editing) reshowSheet(); else $('#sheetBack').hidden = true; };
+$('#qBath').addEventListener('click', e => { const b = e.target.closest('button'); if (!b) return; Q.bath = +b.dataset.k; Q.auto = true; Q.price = null; renderQuote(); });
+$('#qBig').addEventListener('change', () => { Q.big = $('#qBig').checked; Q.auto = true; Q.price = null; renderQuote(); });
+$('#qSize').addEventListener('click', e => { const b = e.target.closest('button'); if (!b) return; Q.size = b.dataset.k; Q.auto = false; Q.budget = false; Q.price = null; renderQuote(); });
+$('#qBudget').onclick = () => { Q.budget = !Q.budget; Q.price = null; renderQuote(); };
+$('#qAdjust').onclick = () => { const box = $('#qAdjBox'); box.hidden = !box.hidden; if (!box.hidden) { $('#qPrice').value = Q.price != null ? Q.price : listPrice(qPkg()); $('#qPrice').focus(); } };
+$('#qPrice').addEventListener('input', () => { const v = Number($('#qPrice').value); Q.price = v > 0 ? v : null; renderQuote(); });
+$('#qConvert').onclick = async () => {
+  if (!editing) return;
+  const pkg = qPkg(), price = Q.price != null ? Q.price : listPrice(pkg);
+  if (store.demo || !store.wave) { toast('Invoicing works once signed in to the live app', 3000); return; }
+  $('#quoteSheet').hidden = true; reshowSheet();
+  editStatus = 'sold'; paintStatus();
+  pendingQuote = { name: pkg.name, price };
+  await openInvoice(pendingQuote);
+};
 
 /* ---------------- City water reports (live from vesselfiltration.com) ---------------- */
 const SITE = 'https://vesselfiltration.com/';

@@ -118,6 +118,7 @@
       <button id="sheetClose" class="x" type="button" aria-label="Close">×</button>
     </div>
     <p id="fMeta" class="meta"></p>
+    <div id="fQuick" class="quick-row" hidden><span>Wrong house?</span><button id="fMove" class="linkbtn" type="button">Move pin</button><button id="fTypeAddr" class="linkbtn" type="button">Type address</button></div>
     <div id="fStatus" class="status-grid"></div>
     <div class="row2">
       <label>Homeowner<input id="fName" autocomplete="off"></label>
@@ -132,11 +133,30 @@
     <div class="sheet-actions">
       <button id="fDelete" class="btn danger" type="button" hidden>Delete</button>
       <a id="fCall" class="btn" hidden>Call</a>
+      <button id="fQuote" class="btn" type="button">Quote</button>
       <button class="btn primary grow" type="submit" id="fSave">Save</button>
     </div>
     <h3 class="hist-h">History</h3>
     <ul id="fHistory" class="history"></ul>
   </form>
+</section>
+
+<!-- Quote sheet -->
+<section id="quoteSheet" class="sheet quote" hidden role="dialog" aria-modal="true">
+  <div class="grab"></div>
+  <div class="sheet-head"><strong>Quick quote</strong><button id="qClose" class="x" type="button" aria-label="Close">×</button></div>
+  <div class="q-rep">
+    <div class="q-row"><span class="q-lbl">Bathrooms</span><div class="seg" id="qBath"><button data-k="2" class="on" type="button">1–2</button><button data-k="3" type="button">2.5–3</button><button data-k="4" type="button">3.5+</button></div></div>
+    <label class="q-check"><input id="qBig" type="checkbox"> Over 3,000 sq ft</label>
+    <div class="q-row"><span class="q-lbl">Size</span><div class="seg" id="qSize"><button data-k="1.0" type="button">1.0</button><button data-k="1.5" type="button">1.5</button><button data-k="2.0" type="button">2.0</button></div></div>
+  </div>
+  <div id="qCard" class="q-card"></div>
+  <div class="q-acts">
+    <button id="qAdjust" class="linkbtn" type="button">Adjust price</button>
+    <button id="qBudget" class="linkbtn" type="button">Budget option</button>
+  </div>
+  <div id="qAdjBox" class="q-adj" hidden><label>Price for this home<input id="qPrice" type="number" min="0" step="50" inputmode="decimal"></label></div>
+  <button id="qConvert" class="btn primary" type="button">Convert to invoice</button>
 </section>
 
 <!-- Water report sheet -->
